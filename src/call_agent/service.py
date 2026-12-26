@@ -119,7 +119,7 @@ class CallService:
             except Exception as error:
                 log.exception("Could not prepare call %s", call_id)
                 await self.store.finish(call_id, "failed")
-                raise CallRejected("The voice agent is unavailable") from error
+                raise CallRejected("The call agent is unavailable") from error
         finally:
             self._reserved -= 1
         self._expiry[call_id] = asyncio.create_task(self._expire(call_id))

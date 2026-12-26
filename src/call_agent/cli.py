@@ -12,7 +12,7 @@ from .service import CallService
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="voice-agent")
+    parser = argparse.ArgumentParser(prog="call-agent")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("serve", help="run the API and the AudioSocket server")
     demo = commands.add_parser("demo", help="run a simulated call, no keys or Asterisk needed")

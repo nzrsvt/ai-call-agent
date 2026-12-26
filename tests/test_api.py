@@ -4,8 +4,8 @@ import uuid
 import httpx
 import pytest
 
-from voice_agent.api import create_app
-from voice_agent.demo import SimulatedCaller
+from call_agent.api import create_app
+from call_agent.demo import SimulatedCaller
 
 KEY = {"X-API-Key": "test-key"}
 

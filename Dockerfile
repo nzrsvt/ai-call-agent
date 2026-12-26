@@ -11,4 +11,4 @@ RUN useradd --create-home app && mkdir /state && chown app /state
 USER app
 ENV API_HOST=0.0.0.0 AUDIOSOCKET_HOST=0.0.0.0 \
     DATABASE_PATH=/state/calls.db RECORDINGS_DIR=/state/recordings
-CMD ["voice-agent", "serve"]
+CMD ["call-agent", "serve"]

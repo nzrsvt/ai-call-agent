@@ -5,10 +5,10 @@ import wave
 import numpy as np
 import pytest
 
-from voice_agent.brain.scripted import ScriptedBrain, Turn
-from voice_agent.demo import SimulatedCaller
-from voice_agent.service import CallRejected, CallService
-from voice_agent.tts import ToneTTS
+from call_agent.brain.scripted import ScriptedBrain, Turn
+from call_agent.demo import SimulatedCaller
+from call_agent.service import CallRejected, CallService
+from call_agent.tts import ToneTTS
 
 
 async def phrase(text: str = "some words from the caller") -> bytes:

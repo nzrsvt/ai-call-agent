@@ -40,7 +40,7 @@ def create_app(service: CallService) -> FastAPI:
         if not expected or not secrets.compare_digest((key or "").encode(), expected.encode()):
             raise HTTPException(401, "Invalid or missing API key")
 
-    app = FastAPI(title="AI voice agent", lifespan=lifespan)
+    app = FastAPI(title="AI call agent", lifespan=lifespan)
     protected = [Depends(authorize)]
 
     @app.get("/health")

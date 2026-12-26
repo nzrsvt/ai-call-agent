@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from voice_agent.config import Settings
-from voice_agent.service import CallService
-from voice_agent.tts import ToneTTS
+from call_agent.config import Settings
+from call_agent.service import CallService
+from call_agent.tts import ToneTTS
 
 ROOT = Path(__file__).parent.parent
 

@@ -24,7 +24,7 @@ class Settings(BaseSettings):
 
     ami_host: str = "127.0.0.1"
     ami_port: int = 5038
-    ami_username: str = "voice-agent"
+    ami_username: str = "call-agent"
     ami_secret: str = ""
     dial_template: str = "Local/{number}@outbound"
 

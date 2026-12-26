@@ -4,12 +4,12 @@ import json
 import numpy as np
 import pytest
 
-from voice_agent.ami import encode_action
-from voice_agent.audio import Resampler
-from voice_agent.audiosocket import Kind, encode, read_frame
-from voice_agent.catalog import Catalog
-from voice_agent.config import Settings
-from voice_agent.sentences import SentenceSplitter
+from call_agent.ami import encode_action
+from call_agent.audio import Resampler
+from call_agent.audiosocket import Kind, encode, read_frame
+from call_agent.catalog import Catalog
+from call_agent.config import Settings
+from call_agent.sentences import SentenceSplitter
 
 from .conftest import ROOT
 

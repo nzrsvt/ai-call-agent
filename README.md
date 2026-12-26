@@ -1,6 +1,6 @@
-# AI voice agent
+# AI call agent
 
-[![CI](https://github.com/nzrsvt/ai-voice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/nzrsvt/ai-voice-agent/actions/workflows/ci.yml)
+[![CI](https://github.com/nzrsvt/ai-call-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/nzrsvt/ai-call-agent/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -15,9 +15,9 @@ A phone assistant that answers and places real calls. You can interrupt it, and 
 A simulated call runs on your machine with no API keys and no phone system:
 
 ```bash
-git clone https://github.com/nzrsvt/ai-voice-agent && cd ai-voice-agent
+git clone https://github.com/nzrsvt/ai-call-agent && cd ai-call-agent
 pip install -e .
-voice-agent demo
+call-agent demo
 ```
 
 ```text
@@ -53,9 +53,9 @@ flowchart LR
 
 | Problem | Solution |
 |---|---|
-| Callers interrupt | Speech recognition, synthesis and playback are separate tasks. An interruption cancels synthesis in progress and clears the playback buffer. In the call above the agent went quiet 0.26 s after the caller started ([`session.py`](src/voice_agent/session.py)) |
-| Waiting for the full answer is slow | The answer is cut into sentences as it streams, and each is synthesised at once ([`sentences.py`](src/voice_agent/sentences.py)) |
-| Silence after the callee says "hello" | For outbound calls the model connection and the greeting are ready before the phone rings ([`service.py`](src/voice_agent/service.py)) |
+| Callers interrupt | Speech recognition, synthesis and playback are separate tasks. An interruption cancels synthesis in progress and clears the playback buffer. In the call above the agent went quiet 0.26 s after the caller started ([`session.py`](src/call_agent/session.py)) |
+| Waiting for the full answer is slow | The answer is cut into sentences as it streams, and each is synthesised at once ([`sentences.py`](src/call_agent/sentences.py)) |
+| Silence after the callee says "hello" | For outbound calls the model connection and the greeting are ready before the phone rings ([`service.py`](src/call_agent/service.py)) |
 | Parallel calls mixing up their context | Every call has one UUID from the API request through Asterisk to the audio connection |
 | Asterisk may send no audio while the caller is silent | Gaps are filled with silence, otherwise the end of a phrase is never detected |
 | Transcripts claiming more than was said | A sentence is logged when it is played, not when it is generated, and marked if it was cut off |
@@ -98,7 +98,7 @@ All endpoints except `/health` need the `X-API-Key` header. Interactive docs are
 ## Project layout
 
 ```text
-src/voice_agent/
+src/call_agent/
   session.py      one call: listening, thinking, speaking and interruptions
   service.py      call lifecycle, preparation and limits
   brain/          OpenAI Realtime, and a scripted stand-in for tests

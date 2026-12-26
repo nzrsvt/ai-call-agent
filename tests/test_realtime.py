@@ -6,9 +6,9 @@ import json
 import pytest
 from websockets.asyncio.server import serve
 
-from voice_agent.brain.base import SpeechStarted, TextDelta, TextDone, ToolCall
-from voice_agent.brain.openai_realtime import OpenAIRealtimeBrain
-from voice_agent.catalog import TOOL
+from call_agent.brain.base import SpeechStarted, TextDelta, TextDone, ToolCall
+from call_agent.brain.openai_realtime import OpenAIRealtimeBrain
+from call_agent.catalog import TOOL
 
 
 async def start(handler):
