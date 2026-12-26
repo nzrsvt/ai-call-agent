@@ -36,7 +36,7 @@ DEMO_SCRIPT = (
         "We are open Monday to Saturday, from nine to six. Repairs usually take two working days. "
         "Delivery is free for orders over one hundred euros.",
     ),
-    Turn("Sorry, how much is the gravel bike?", search="gravel bike"),
+    Turn("And how much is the gravel bike?", search="gravel bike"),
     Turn("Great, thanks and goodbye!", "Thank you for calling. Have a nice day!"),
 )
 

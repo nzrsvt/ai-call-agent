@@ -13,7 +13,7 @@ voice-agent demo
   agent: Thank you for calling Nordlight Bikes. I am Olivia, an AI assistant. How can I help?
  caller: What are your opening hours?
   agent: We are open Monday to Saturday, from nine to six.  [interrupted]
- caller: Sorry, how much is the gravel bike?
+ caller: And how much is the gravel bike?
   agent: The Aurora Gravel Bike costs 1290 euros.
   agent: It is in stock.
  caller: Great, thanks and goodbye!
@@ -21,7 +21,9 @@ voice-agent demo
   agent: Have a nice day!
 ```
 
-The demo saves a stereo recording to `recordings/`. With [espeak-ng](https://github.com/espeak-ng/espeak-ng) installed you hear speech, otherwise beeps. A simulated caller connects over the same TCP protocol as Asterisk, so networking, turn taking and interruptions are real. The model is replaced by a script that detects speech but does not recognise words.
+Add `--openai` to talk to the real model with real voices. It needs `OPENAI_API_KEY` and costs a few cents.
+
+The demo saves a stereo recording to `recordings/`. With [espeak-ng](https://github.com/espeak-ng/espeak-ng) installed you hear speech, otherwise beeps. A simulated caller connects over the same TCP protocol as Asterisk, so networking, turn taking and interruptions are real. Without `--openai` the model is replaced by a script that detects speech but does not recognise words.
 
 ## How it works
 
@@ -97,7 +99,7 @@ The tests need no keys or network. They run whole calls against a fake Asterisk 
 
 ## Limits
 
-- `response_ms` in scripted mode measures this pipeline only. A real model and voice add their own latency.
+- `response_ms` in scripted mode measures this pipeline only. With OpenAI for both the model and the voice, answers in test calls usually started 0.8 to 1.6 seconds after the caller stopped, with one 4-second outlier in six.
 - One process handles all calls, and SQLite stores them. Scaling out would need a shared database and call routing.
 - Calling people automatically and recording them is regulated in many countries. Recording is off by default, and the agent introduces itself as an AI.
 

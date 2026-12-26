@@ -17,13 +17,19 @@ from .tts import create_tts
 
 class SimulatedCaller:
     def __init__(
-        self, port: int, call_id: uuid.UUID | None = None, sends_silence: bool = True
+        self,
+        port: int,
+        call_id: uuid.UUID | None = None,
+        sends_silence: bool = True,
+        pause: float = 0.8,
     ) -> None:
         self.call_id = call_id or uuid.uuid4()
         self._port = port
         self._sends_silence = sends_silence
         self._speech = bytearray()
         self._last_heard = 0.0
+        # A pause this long means the agent has finished, not just taken a breath.
+        self._pause = pause
         self.closed = asyncio.Event()
 
     async def __aenter__(self) -> "SimulatedCaller":
@@ -41,10 +47,11 @@ class SimulatedCaller:
         self._speech += pcm
         while self._speech:
             await asyncio.sleep(0.01)
+        self._last_heard = 0.0  # from here on, only the answer counts
 
     @property
     def agent_is_talking(self) -> bool:
-        return time.monotonic() - self._last_heard < 0.8
+        return time.monotonic() - self._last_heard < self._pause
 
     async def wait_for_agent(self, talking: bool, timeout: float = 20) -> None:
         async with asyncio.timeout(timeout):
@@ -73,19 +80,27 @@ class SimulatedCaller:
         self.closed.set()
 
 
-async def run_demo(tts: str) -> None:
+async def run_demo(tts: str, live: bool = False) -> None:
+    """Offline by default. With live=True both the model and the voices are OpenAI's."""
+    configured = Settings()
+    if live and not configured.openai_api_key:
+        raise SystemExit("Set OPENAI_API_KEY in .env or in the environment first.")
     with tempfile.TemporaryDirectory() as folder:
         settings = Settings(
             _env_file=None,
-            brain="scripted",
-            tts=tts,
+            brain="openai" if live else "scripted",
+            tts="openai" if live else tts,
+            openai_api_key=configured.openai_api_key,
+            realtime_model=configured.realtime_model,
+            tts_model=configured.tts_model,
+            tts_voice=configured.tts_voice,
             audiosocket_port=0,
             database_path=Path(folder) / "calls.db",
             record_calls=True,
-            catalog_path=Settings().catalog_path,
+            catalog_path=configured.catalog_path,
         )
         service = CallService(settings)
-        voice = create_tts(settings)
+        voice = create_tts(settings.model_copy(update={"tts_voice": "echo"}))
 
         async def speech(text: str) -> bytes:
             return b"".join([chunk async for chunk in voice.stream(text)])
@@ -94,21 +109,22 @@ async def run_demo(tts: str) -> None:
             await speech(text)
             for text in (
                 "What are your opening hours?",
-                "Sorry, how much is the gravel bike?",
+                "And how much is the gravel bike?",
                 "Great, thanks and goodbye!",
             )
         ]
         await service.start()
         print("Calling the agent...\n")
         try:
-            async with SimulatedCaller(service.audiosocket_port) as caller:
+            async with SimulatedCaller(
+                service.audiosocket_port, pause=2.5 if live else 0.8
+            ) as caller:
                 await caller.wait_for_agent(talking=True)
                 await caller.wait_for_agent(talking=False)
                 await caller.say(phrases[0])
                 await caller.wait_for_agent(talking=True)
                 await asyncio.sleep(1.5)
                 await caller.say(phrases[1])  # talks over the agent
-                await caller.wait_for_agent(talking=False)
                 await caller.wait_for_agent(talking=True)
                 await caller.wait_for_agent(talking=False)
                 await caller.say(phrases[2])
@@ -119,6 +135,7 @@ async def run_demo(tts: str) -> None:
             call = await service.store.get(str(caller.call_id))
         finally:
             await service.stop()
+            await voice.close()
         assert call and call["result"]
         for line in call["result"]["transcript"]:
             cut = "  [interrupted]" if line.get("interrupted") else ""
