@@ -1,0 +1,12 @@
+{
+  "company": "Nordlight Bikes",
+  "about": "A fictional bicycle shop. Open Monday to Saturday, 9:00 to 18:00. Repairs take two working days. Delivery is free for orders over 100 euros.",
+  "items": [
+    {"name": "Fjord City Bike", "aliases": ["city bike", "міський велосипед"], "price_eur": 540, "stock": 4},
+    {"name": "Aurora Gravel Bike", "aliases": ["gravel bike", "гравійний велосипед"], "price_eur": 1290, "stock": 2},
+    {"name": "Skog Trail Mountain Bike", "aliases": ["mountain bike", "гірський велосипед"], "price_eur": 980, "stock": 0},
+    {"name": "Lykta Front Light", "aliases": ["bike light", "ліхтар"], "price_eur": 35, "stock": 25},
+    {"name": "Trygg Helmet", "aliases": ["helmet", "шолом"], "price_eur": 60, "stock": 12},
+    {"name": "Annual Service", "aliases": ["tune-up", "repair", "техогляд"], "price_eur": 75, "stock": null}
+  ]
+}

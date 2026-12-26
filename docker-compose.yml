@@ -1,0 +1,26 @@
+services:
+  agent:
+    build: .
+    env_file: .env
+    environment:
+      AMI_HOST: asterisk
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - state:/state
+
+  asterisk:
+    build: asterisk
+    environment:
+      AMI_SECRET: ${AMI_SECRET:?set it in .env}
+      SIP_PASSWORD: ${SIP_PASSWORD:?set it in .env}
+      EXTERNAL_IP: ${EXTERNAL_IP:-127.0.0.1}
+      AGENT_ADDRESS: agent:9092
+    ports:
+      - "${SIP_BIND:-127.0.0.1}:5060:5060/udp"
+      - "${SIP_BIND:-127.0.0.1}:10000-10020:10000-10020/udp"
+    depends_on:
+      - agent
+
+volumes:
+  state:
