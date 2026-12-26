@@ -6,6 +6,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from . import audiosocket as wire
 from .audio import rms
@@ -80,14 +81,14 @@ class SimulatedCaller:
         self.closed.set()
 
 
-async def run_demo(tts: str, live: bool = False) -> None:
+async def run_demo(tts: Literal["tone", "espeak"], live: bool = False) -> None:
     """Offline by default. With live=True both the model and the voices are OpenAI's."""
     configured = Settings()
     if live and not configured.openai_api_key:
         raise SystemExit("Set OPENAI_API_KEY in .env or in the environment first.")
     with tempfile.TemporaryDirectory() as folder:
         settings = Settings(
-            _env_file=None,
+            _env_file=None,  # type: ignore[call-arg]
             brain="openai" if live else "scripted",
             tts="openai" if live else tts,
             openai_api_key=configured.openai_api_key,
@@ -117,7 +118,7 @@ async def run_demo(tts: str, live: bool = False) -> None:
         print("Calling the agent...\n")
         try:
             async with SimulatedCaller(
-                service.audiosocket_port, pause=2.5 if live else 0.8
+                service.audiosocket_port, pause=2.0 if live else 0.8
             ) as caller:
                 await caller.wait_for_agent(talking=True)
                 await caller.wait_for_agent(talking=False)
@@ -139,7 +140,7 @@ async def run_demo(tts: str, live: bool = False) -> None:
         assert call and call["result"]
         for line in call["result"]["transcript"]:
             cut = "  [interrupted]" if line.get("interrupted") else ""
-            print(f"{line['role']:>7}: {line['text']}{cut}")
+            print(f"{line['at']:5.1f}s {line['role']:>7}: {line['text']}{cut}")
         print(f"\nInterruptions: {call['result']['interruptions']}")
-        print(f"Response time after end of speech, ms: {call['result']['response_ms']}")
+        print(f"Answered in, ms after end of speech detected: {call['result']['response_ms']}")
         print(f"Recording (caller left, agent right): recordings/{caller.call_id}.wav")

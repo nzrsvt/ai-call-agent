@@ -73,7 +73,7 @@ class CallService:
     @property
     def audiosocket_port(self) -> int:
         assert self._server is not None
-        return self._server.sockets[0].getsockname()[1]
+        return int(self._server.sockets[0].getsockname()[1])
 
     @property
     def active_calls(self) -> int:

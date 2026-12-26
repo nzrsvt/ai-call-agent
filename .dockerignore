@@ -4,3 +4,7 @@
 recordings
 *.db
 **/__pycache__
+scripts
+.github
+docs
+tests

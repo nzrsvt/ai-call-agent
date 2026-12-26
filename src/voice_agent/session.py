@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import audiosocket as wire
-from .audiosocket import FRAME_BYTES, FRAME_MS, SILENCE, Kind
+from .audiosocket import FRAME_BYTES, FRAME_MS, SAMPLE_RATE, SILENCE, Kind
 from .brain import Brain
 from .brain.base import SpeechStarted, SpeechStopped, TextDelta, TextDone, ToolCall, UserTranscript
 from .sentences import SentenceSplitter
@@ -33,7 +33,8 @@ class CallResult:
     # Only what was really played counts as said by the agent.
     transcript: list[dict[str, Any]] = field(default_factory=list)
     interruptions: int = 0
-    # From the end of the caller's phrase to the first frame of the answer.
+    # From the detected end of the caller's phrase to the first frame of the answer.
+    # Detection itself needs a short silence, which comes on top.
     response_ms: list[int] = field(default_factory=list)
     caller_audio: bytearray = field(default_factory=bytearray)
     agent_audio: bytearray = field(default_factory=bytearray)
@@ -64,7 +65,8 @@ class CallSession:
         self._response_id = ""
         self._cancelled: set[str] = set()
         self._answer_due: float | None = None
-        self._heard_at = time.monotonic()
+        self._started = self._heard_at = time.monotonic()
+        self._phrase_at = 0.0
         self.result = CallResult()
 
     async def run(self) -> CallResult:
@@ -79,9 +81,10 @@ class CallSession:
                 if error := task.exception():
                     log.error("Call task %s failed", task.get_name(), exc_info=error)
         finally:
-            for task in (*tasks, self._synthesis):
-                if task:
-                    task.cancel()
+            if self._synthesis:
+                self._synthesis.cancel()
+            for task in tasks:
+                task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         return self.result
 
@@ -107,17 +110,23 @@ class CallSession:
     async def _hear(self, pcm: bytes) -> None:
         if self._record:
             self.result.caller_audio += pcm
+            # Audio that queued up before we answered arrives in one burst. Without
+            # trimming it, the caller's track would lag behind the agent's.
+            expected = int(self._elapsed() * SAMPLE_RATE) * 2
+            if (extra := len(self.result.caller_audio) - expected) > 3 * FRAME_BYTES:
+                del self.result.caller_audio[:extra]
         await self._brain.send_audio(pcm)
 
     async def _think(self) -> None:
         async for event in self._brain.events():
             match event:
                 case SpeechStarted():
+                    self._phrase_at = self._elapsed()
                     self._interrupt()
                 case SpeechStopped():
                     self._answer_due = time.monotonic()
                 case UserTranscript(text):
-                    self._log("caller", text)
+                    self._log("caller", text, self._phrase_at)
                 case TextDelta(response_id, text) if response_id not in self._cancelled:
                     self._response_id = response_id
                     self._say(self._splitter.feed(text))
@@ -175,7 +184,7 @@ class CallSession:
             del self._playback[:FRAME_BYTES]
             self._played += len(frame)
             while self._marks and self._marks[0][0] < self._played:
-                self._log("agent", self._marks.popleft()[1])
+                self._log("agent", self._marks.popleft()[1], self._elapsed())
             if frame and self._answer_due is not None:
                 self.result.response_ms.append(int((time.monotonic() - self._answer_due) * 1000))
                 self._answer_due = None
@@ -190,5 +199,8 @@ class CallSession:
             deadline = max(deadline + FRAME_MS / 1000, time.monotonic() - 0.1)
             await asyncio.sleep(deadline - time.monotonic())
 
-    def _log(self, role: str, text: str) -> None:
-        self.result.transcript.append({"role": role, "text": text})
+    def _elapsed(self) -> float:
+        return time.monotonic() - self._started
+
+    def _log(self, role: str, text: str, at: float) -> None:
+        self.result.transcript.append({"role": role, "text": text, "at": round(at, 2)})

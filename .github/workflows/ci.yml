@@ -1,6 +1,7 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -17,14 +18,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
       - run: pip install -e '.[dev]'
       - run: ruff check .
       - run: ruff format --check .
+      - run: mypy
       - run: pytest
 
-  docker:
+  # The whole stack in Docker, with a call going through a real Asterisk.
+  phone-call:
     runs-on: ubuntu-latest
+    env:
+      API_KEY: ci-only
     steps:
       - uses: actions/checkout@v4
-      - run: docker build .
-      - run: docker build asterisk
+      - name: Configure
+        run: |
+          sed -e 's/^API_KEY=$/API_KEY=ci-only/' \
+              -e 's/^AMI_SECRET=$/AMI_SECRET=ci-only/' \
+              -e 's/^SIP_PASSWORD=$/SIP_PASSWORD=ci-only/' .env.example > .env
+      - run: docker compose up --build --detach
+      - run: scripts/smoke.sh
+      - if: failure()
+        run: docker compose logs

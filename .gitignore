@@ -8,3 +8,4 @@ dist/
 recordings/
 *.db
 *.wav
+.mypy_cache/

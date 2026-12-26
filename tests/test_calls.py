@@ -2,6 +2,7 @@ import asyncio
 import uuid
 import wave
 
+import numpy as np
 import pytest
 
 from voice_agent.brain.scripted import ScriptedBrain, Turn
@@ -146,6 +147,31 @@ async def test_a_call_id_cannot_be_used_twice(service, ended):
     await ended(caller.call_id)
     async with SimulatedCaller(service.audiosocket_port, caller.call_id) as again:
         await asyncio.wait_for(again.closed.wait(), 2)
+
+
+async def test_recorded_tracks_stay_aligned_when_answering_takes_time(settings):
+    class SlowGreeting(ToneTTS):
+        async def stream(self, text):
+            await asyncio.sleep(0.8)
+            async for chunk in super().stream(text):
+                yield chunk
+
+    settings.record_calls = True
+    service = CallService(settings, tts=SlowGreeting())
+    await service.start()
+    try:
+        async with SimulatedCaller(service.audiosocket_port) as caller:
+            await caller.wait_for_agent(talking=True)
+            await caller.say(await phrase())
+    finally:
+        await service.stop()
+    with wave.open(str(settings.recordings_dir / f"{caller.call_id}.wav")) as recording:
+        frames = recording.readframes(recording.getnframes())
+    left, right = np.frombuffer(frames, np.int16).reshape(-1, 2).T
+    last_agent = np.flatnonzero(right).max() / 8000
+    first_caller = np.flatnonzero(left).min() / 8000
+    # The caller interrupts, so the agent goes quiet shortly after the caller starts.
+    assert -0.1 < last_agent - first_caller < 0.4
 
 
 async def test_recording_has_both_sides(service, settings, ended):

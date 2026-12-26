@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
+dev = ["mypy>=1.11", "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
 
 [project.scripts]
 voice-agent = "voice_agent.cli:main"
@@ -46,3 +46,11 @@ select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM"]
 # Polling keeps the simulated caller and the tests short.
 "src/voice_agent/demo.py" = ["ASYNC109", "ASYNC110"]
 "tests/*" = ["ASYNC109", "ASYNC110"]
+
+[tool.mypy]
+packages = ["voice_agent"]
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["soxr.*"]
+ignore_missing_imports = true

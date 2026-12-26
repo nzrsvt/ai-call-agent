@@ -93,6 +93,7 @@ class OpenAIRealtimeBrain:
                 "tool_choice": "auto",
             },
         )
+        assert self._ws is not None
         async with asyncio.timeout(10):
             while (data := json.loads(await self._ws.recv())).get("type") != "session.updated":
                 if data.get("type") == "error":

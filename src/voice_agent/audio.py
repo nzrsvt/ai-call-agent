@@ -21,7 +21,7 @@ class Resampler:
         pcm, self._odd = pcm[:cut], pcm[cut:]
         if self._stream is None:
             return pcm
-        return self._stream.resample_chunk(np.frombuffer(pcm, np.int16), last=last).tobytes()
+        return bytes(self._stream.resample_chunk(np.frombuffer(pcm, np.int16), last=last))
 
 
 def rms(pcm: bytes) -> float:
