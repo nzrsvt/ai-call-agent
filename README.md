@@ -6,9 +6,9 @@
 
 A phone assistant that answers and places real calls. You can interrupt it, and it looks up prices instead of guessing them. Asterisk handles the phone line, OpenAI Realtime listens and decides what to say, and a separate text-to-speech engine provides the voice.
 
-[![A call in which the caller interrupts the agent and asks for a price](docs/call-demo.gif)](docs/call-demo.mp4)
+https://github.com/user-attachments/assets/59768a0b-1d56-4768-b0f7-4afb08f6aa5d
 
-**[Watch with sound](docs/call-demo.mp4)**. This is an unedited recording of the agent with the real OpenAI model. The caller is simulated.
+**Turn the sound on**, the player starts muted. This is an unedited recording of the agent with the real OpenAI model. The caller is simulated.
 
 ## Try it
 
