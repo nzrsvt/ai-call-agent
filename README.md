@@ -10,7 +10,7 @@ Asterisk handles the phone line, OpenAI Realtime listens and decides what to say
 
 https://github.com/user-attachments/assets/59768a0b-1d56-4768-b0f7-4afb08f6aa5d
 
-**Turn the sound on**, the player starts muted. This is an unedited recording of the agent with the real OpenAI model. The caller is simulated.
+**Turn the sound on**, the player starts muted. The call in it is an unedited recording with the real OpenAI model, and the caller is simulated. The rest of the campaign uses scripted test people.
 
 ## Try it
 
@@ -66,7 +66,7 @@ flowchart TB
 
 | Problem | Solution |
 |---|---|
-| Callers interrupt | Speech recognition, synthesis and playback are separate tasks. An interruption cancels synthesis in progress and clears the playback buffer. In the call above the agent went quiet 0.26 s after the caller started ([`session.py`](src/call_agent/session.py)) |
+| Callers interrupt | Speech recognition, synthesis and playback are separate tasks. An interruption cancels synthesis in progress and clears the playback buffer. In the call above the agent went quiet 0.23 s after the caller started ([`session.py`](src/call_agent/session.py)) |
 | Waiting for the full answer is slow | The answer is cut into sentences as it streams, and each is synthesised at once ([`sentences.py`](src/call_agent/sentences.py)) |
 | Silence after the callee says "hello" | For outbound calls the model connection and the greeting are ready before the phone rings ([`service.py`](src/call_agent/service.py)) |
 | Parallel calls mixing up their context | Every call has one UUID from the API request through Asterisk to the audio connection |
@@ -174,7 +174,7 @@ CI uses PostgreSQL. It also starts the full Docker stack, places a call through 
 
 ## Limits
 
-- With OpenAI for both the model and the voice, answers in the recorded call started 1.9 to 2.7 seconds after the caller stopped talking. Half a second of that is the silence needed to be sure that the phrase is over. `response_ms` in the API starts counting once the end of the phrase is detected, so it is lower.
+- With OpenAI for both the model and the voice, answers in the recorded call started 1.9 to 2.8 seconds after the caller stopped talking. Half a second of that is the silence needed to be sure that the phrase is over. `response_ms` in the API starts counting once the end of the phrase is detected, so it is lower.
 - One agent process handles all calls. Workers can be added freely, but a second agent would need audio connections routed to the right one.
 - If the agent stops, calls in progress are cut off. It takes up to 30 seconds after that for them to show up as needing a decision.
 - The panel has one shared key and no user accounts.
