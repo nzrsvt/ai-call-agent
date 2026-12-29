@@ -76,6 +76,11 @@ class OpenAITTS:
             timeout=20,
         )
         self._options = {"model": model, "voice": voice, "response_format": "pcm"}
+        if model.startswith("gpt-"):  # older models take no instructions
+            self._options["instructions"] = (
+                "A friendly phone call. Say clock times as in everyday speech, "
+                "for example 17:00 as five p.m., never as seventeen hundred."
+            )
 
     async def stream(self, text: str) -> AsyncIterator[bytes]:
         down = Resampler(24000, SAMPLE_RATE)
