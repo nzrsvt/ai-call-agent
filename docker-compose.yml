@@ -1,13 +1,32 @@
 services:
-  agent:
+  agent:  # the API, the panel and the calls
     build: .
     env_file: .env
-    environment:
+    environment: &environment
       AMI_HOST: asterisk
+      DATABASE_URL: postgresql+psycopg://agent:${POSTGRES_PASSWORD:?set it in .env}@db/agent
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - state:/state
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  worker:  # reads transcripts and tells the CRM
+    build: .
+    command: celery -A call_agent.worker worker --loglevel info --concurrency 4
+    env_file: .env
+    environment: *environment
+    depends_on:
+      agent: {condition: service_healthy}  # it creates the tables
+    restart: unless-stopped
 
   asterisk:
     build: asterisk
@@ -22,5 +41,25 @@ services:
     depends_on:
       - agent
 
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "agent"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
 volumes:
   state:
+  postgres:

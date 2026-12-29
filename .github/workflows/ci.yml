@@ -1,7 +1,6 @@
 name: CI
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -10,6 +9,16 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://agent:agent@127.0.0.1/agent
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_PASSWORD: agent
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U agent" --health-interval 2s --health-retries 30
     strategy:
       matrix:
         python: ["3.11", "3.13"]
@@ -25,7 +34,7 @@ jobs:
       - run: mypy
       - run: pytest
 
-  # The whole stack in Docker, with a call going through a real Asterisk.
+  # The whole stack in Docker: one call and then a campaign through a real Asterisk.
   phone-call:
     runs-on: ubuntu-latest
     env:
@@ -36,8 +45,11 @@ jobs:
         run: |
           sed -e 's/^API_KEY=$/API_KEY=ci-only/' \
               -e 's/^AMI_SECRET=$/AMI_SECRET=ci-only/' \
-              -e 's/^SIP_PASSWORD=$/SIP_PASSWORD=ci-only/' .env.example > .env
+              -e 's/^SIP_PASSWORD=$/SIP_PASSWORD=ci-only/' \
+              -e 's/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=ci-only/' \
+              -e 's/^RETRY_\(.*\)=.*/RETRY_\1=0.2/' .env.example > .env
       - run: docker compose up --build --detach
       - run: scripts/smoke.sh
+      - run: python3 scripts/campaign.py
       - if: failure()
         run: docker compose logs

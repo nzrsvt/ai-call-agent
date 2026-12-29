@@ -34,6 +34,7 @@ main{max-width:1180px;margin:0 auto;padding:24px}
 .waiting{--c:var(--wait)}.calling{--c:var(--now)}.analysing{--c:#8A6BE0}.done{--c:var(--good)}.review{--c:var(--ask)}.unreached{--c:#8492A0}.opted_out{--c:var(--bad)}
 .table{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:auto}
 table{width:100%;border-collapse:collapse}
+th:nth-child(1){width:26%}th:nth-child(2){width:22%}th:nth-child(4){width:90px}
 th{text-align:left;font-size:13px;color:var(--soft);font-weight:600;padding:10px 14px;border-bottom:1px solid var(--line)}
 td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border:0}
@@ -117,7 +118,7 @@ const status = s => `<span class="status ${s}"><span class="dot"></span>${LABELS
 function next(c) {
   if (c.status !== "waiting" || !c.attempts) return "";
   const seconds = Math.round((new Date(c.due_at) - Date.now()) / 1000);
-  return seconds <= 0 ? "calling again soon" : seconds < 90 ? `again in ${seconds} s` : `again at ${when(c.due_at)}`;
+  return seconds <= 0 ? "calling again soon" : seconds < 90 ? `again in ${seconds} s` : `again ${when(c.due_at).replace(/^(?=\d\d:)/, "at ")}`;
 }
 const outcome = c => {
   const o = c.outcome, agreed = o?.when && c.status === "done" ? `, ${when(o.when)}` : "";
@@ -157,7 +158,7 @@ async function openPerson(id) {
   if (person !== id) return;
   const o = p.outcome, sent = p.deliveries.at(-1);
   put($("person"), `<button class="close" id="close">Close</button><h3>${esc(p.name)}</h3><p class="soft">${esc(p.number)}</p>
-    <div class="result ${p.status}">${status(p.status)}<div>${o ? `<b>${RESULTS[o.result]}${o.when ? ", " + when(o.when) : ""}</b>. ${esc(o.summary)}` : esc(p.note)}</div>${o?.quote ? `<blockquote>“${esc(o.quote)}”</blockquote>` : ""}
+    <div class="result ${p.status}">${status(p.status)}<div>${o ? `<b>${RESULTS[o.result]}${o.when ? ", " + when(o.when) : ""}</b>. ${o.summary === o.quote ? "" : esc(o.summary)}` : esc(p.note)}</div>${o?.quote ? `<blockquote>“${esc(o.quote)}”</blockquote>` : ""}
     ${p.status === "review" ? `<div class="actions"><button class="main" data-again="0">Taken care of</button><button data-again="1">Call again</button></div>` : ""}</div>
     ${sent ? `<h4>CRM</h4><p>${{pending: sent.error ? `Not delivered yet: ${esc(sent.error)}. Trying again.` : "On the way", delivered: `Delivered${sent.attempts > 1 ? ` after ${sent.attempts} tries` : ""}`, failed: `Given up: ${esc(sent.error)}`}[sent.status]}</p>` : ""}
     ${p.calls.toReversed().map(call => `<h4>${when(call.created_at)}, ${CALLS[call.status] ?? call.status}</h4>${(call.result?.transcript ?? []).map(l => `<div class="line ${l.role}"><b>${l.role === "caller" ? esc(p.name) : "Agent"}</b><span>${esc(l.text)}</span></div>`).join("")}`).join("")}`);
@@ -176,7 +177,7 @@ $("create").onsubmit = event => {
   attempt(form, async () => {
     const table = await file.text();
     const created = await api("/campaigns", "POST", {...data, lines: Number(data.lines), max_attempts: Number(data.max_attempts)});
-    chosen = created.id;
+    chosen = created.id; filter = "";
     const report = await api(`/campaigns/${created.id}/contacts`, "POST", table, "text/csv");
     $("cancel").click(); form.reset(); await load();
     const skipped = report.rejected.map(r => `line ${r.line}: ${r.problem}`);
