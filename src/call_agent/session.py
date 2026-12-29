@@ -11,6 +11,7 @@ Five tasks run side by side so that none can block another:
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 from collections import deque
@@ -69,7 +70,8 @@ class CallSession:
         self._cancelled: set[str] = set()
         self._answer_due: float | None = None
         self._started = self._heard_at = time.monotonic()
-        self._phrase_at = 0.0
+        self._phrases: deque[float] = deque()  # when phrases began that are not transcribed yet
+        self._answered = False  # has the agent said anything to the last phrase?
         self._ending = False
         self._all_heard = asyncio.Event()
         self._all_heard.set()
@@ -96,6 +98,8 @@ class CallSession:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        # Transcripts of the caller arrive late, sometimes after the answer has begun.
+        self.result.transcript.sort(key=lambda line: line["at"])
         return self.result
 
     async def _listen(self) -> None:
@@ -132,20 +136,25 @@ class CallSession:
             match event:
                 case SpeechStarted():
                     self._all_heard.clear()
-                    self._phrase_at = self._elapsed()
+                    self._phrases.append(self._elapsed())
+                    self._answered = False
                     self._interrupt()
                 case SpeechStopped():
                     self._answer_due = time.monotonic()
                 case UserTranscript(text):
-                    self._all_heard.set()
+                    at = self._phrases.popleft() if self._phrases else self._elapsed()
+                    if not self._phrases:
+                        self._all_heard.set()
                     if text:
-                        self._log("caller", text, self._phrase_at)
+                        self._log("caller", text, at)
                 case TextDelta(response_id, text) if response_id not in self._cancelled:
                     self._response_id = response_id
                     self._say(self._splitter.feed(text))
                 case TextDone(response_id) if response_id not in self._cancelled:
                     self._say(self._splitter.flush())
-                case ToolCall(name="end_call"):
+                case ToolCall(name="end_call", arguments=arguments):
+                    if not self._answered:
+                        self._say([_goodbye(arguments)])
                     self._ending = True
                 case ToolCall(call_id, name, arguments):
                     output = self._run_tool(name, arguments)
@@ -153,6 +162,7 @@ class CallSession:
 
     def _say(self, sentences: list[str]) -> None:
         for sentence in sentences:
+            self._answered = True
             self._sentences.put_nowait(sentence)
 
     def _interrupt(self) -> None:
@@ -163,8 +173,10 @@ class CallSession:
         # Deltas of the cancelled response may still be in flight.
         self._cancelled.add(self._response_id)
         self._splitter = SentenceSplitter()
-        if self._playback and self.result.transcript:
-            self.result.transcript[-1]["interrupted"] = True
+        if self._playback:
+            said = (x for x in reversed(self.result.transcript) if x["role"] == "agent")
+            if last := next(said, None):
+                last["interrupted"] = True
         self._playback.clear()
         self._marks.clear()
         while not self._sentences.empty():
@@ -225,3 +237,12 @@ class CallSession:
 
     def _log(self, role: str, text: str, at: float) -> None:
         self.result.transcript.append({"role": role, "text": text, "at": round(at, 2)})
+
+
+def _goodbye(arguments: str) -> str:
+    """Hanging up without a word is rude, whatever the model has sent."""
+    try:
+        words = json.loads(arguments).get("goodbye")
+    except (ValueError, AttributeError):
+        words = None
+    return words.strip() if isinstance(words, str) and words.strip() else "Goodbye!"

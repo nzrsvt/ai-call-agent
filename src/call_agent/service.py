@@ -33,7 +33,7 @@ Purpose of this call: {purpose}
 - If you do not know something, say so and offer to have a colleague call back.
 - If asked, confirm that you are an AI assistant.
 - If they do not want to be called any more, apologise and promise it.
-- When everything is said, or on a voicemail, say a short goodbye and use end_call."""
+- When everything is said, or on a voicemail, use end_call with a short goodbye."""
 
 
 class CallRejected(Exception):

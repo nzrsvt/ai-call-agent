@@ -10,8 +10,19 @@ from .scripted import DEMO_SCRIPT, ScriptedBrain
 END_CALL: dict[str, Any] = {
     "type": "function",
     "name": "end_call",
-    "description": "Hang up. Say goodbye first, in the same answer.",
-    "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    "description": "Say goodbye and hang up.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "goodbye": {
+                "type": "string",
+                "description": "Your last words, for example what was agreed and a goodbye. "
+                "They are spoken for you, so do not say them separately.",
+            }
+        },
+        "required": ["goodbye"],
+        "additionalProperties": False,
+    },
 }
 
 

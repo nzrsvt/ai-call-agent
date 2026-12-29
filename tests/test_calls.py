@@ -5,9 +5,11 @@ import wave
 import numpy as np
 import pytest
 
+from call_agent.brain.base import SpeechStarted, TextDelta, TextDone, ToolCall, UserTranscript
 from call_agent.brain.scripted import ScriptedBrain, Turn
 from call_agent.demo import SimulatedCaller
 from call_agent.service import CallRejected, CallService
+from call_agent.session import CallSession
 from call_agent.tts import ToneTTS
 
 
@@ -197,9 +199,8 @@ async def test_recording_has_both_sides(service, settings, ended):
         assert recording.getnframes() > 8000
 
 
-async def test_the_agent_says_goodbye_and_hangs_up(settings, ended):
-    script = [Turn("Yes, tomorrow.", "See you then. Goodbye!", end=True)]
-    service = CallService(settings, lambda number: ScriptedBrain(script), ToneTTS())
+async def last_words(settings, brain) -> list[str]:
+    service = CallService(settings, lambda number: brain, ToneTTS())
     await service.db.create_tables()
     await service.start()
     try:
@@ -214,7 +215,59 @@ async def test_the_agent_says_goodbye_and_hangs_up(settings, ended):
         call = await service.store.get(str(caller.call_id))
     finally:
         await service.stop()
-    assert said_by(call, "agent")[-1] == "Goodbye!"
+    return said_by(call, "agent")[1:]
+
+
+async def test_the_agent_says_goodbye_and_hangs_up(settings):
+    brain = ScriptedBrain([Turn("Yes, tomorrow.", "See you then. Goodbye!", end=True)])
+    assert await last_words(settings, brain) == ["See you then.", "Goodbye!"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "words"),
+    [
+        ('{"goodbye": "See you tomorrow, bye!"}', "See you tomorrow, bye!"),
+        ("{}", "Goodbye!"),
+        ("not json", "Goodbye!"),
+    ],
+)
+async def test_it_never_hangs_up_without_a_word(settings, arguments, words):
+    """The real model sometimes only asks to hang up and says nothing."""
+
+    class Silent(ScriptedBrain):
+        async def _stream(self, text, end=False):
+            self._events.put_nowait(ToolCall("tool", "end_call", arguments))
+
+    assert await last_words(settings, Silent([Turn("Yes, tomorrow.")])) == [words]
+
+
+async def test_late_transcripts_keep_their_place():
+    """The real model transcribes the caller when the answer has already begun."""
+
+    class Late(ScriptedBrain):
+        async def events(self):
+            yield SpeechStarted()
+            await asyncio.sleep(0.05)
+            yield SpeechStarted()  # a second phrase before the first one is transcribed
+            yield TextDelta("answer", "Sure.")
+            yield TextDone("answer")
+            await asyncio.sleep(0.3)
+            yield UserTranscript("One.")
+            yield UserTranscript("Two?")
+            yield ToolCall("tool", "end_call", "{}")
+            await asyncio.sleep(10)
+
+    async def answer(reader, writer):
+        session = CallSession(reader, writer, Late(), ToneTTS(), lambda *_: "", "Hi.", b"")
+        result.set_result(await session.run(5))
+        writer.close()
+
+    result = asyncio.get_running_loop().create_future()
+    async with await asyncio.start_server(answer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        async with SimulatedCaller(port):
+            transcript = (await asyncio.wait_for(result, 8)).transcript
+    assert [line["text"] for line in transcript] == ["One.", "Two?", "Sure."]
 
 
 async def test_last_words_count_even_if_the_caller_hangs_up_at_once(service, ended):
