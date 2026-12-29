@@ -2,17 +2,27 @@
 pipeline runs for real: only the phone line and the model are replaced."""
 
 import asyncio
+import json
 import tempfile
 import time
 import uuid
+from datetime import time as time_of_day
 from pathlib import Path
 from typing import Literal
 
+import uvicorn
+from sqlalchemy.orm import Session
+
 from . import audiosocket as wire
+from . import campaigns
+from .api import create_app
 from .audio import rms
 from .audiosocket import FRAME_BYTES, FRAME_MS, SILENCE, Kind
 from .config import Settings
+from .jobs import JobRunner, LocalJobs
+from .models import Campaign
 from .service import CallService
+from .simulation import SimulatedPhones
 from .tts import create_tts
 
 
@@ -96,7 +106,7 @@ async def run_demo(tts: Literal["tone", "espeak"], live: bool = False) -> None:
             tts_model=configured.tts_model,
             tts_voice=configured.tts_voice,
             audiosocket_port=0,
-            database_path=Path(folder) / "calls.db",
+            database_url=f"sqlite:///{Path(folder) / 'calls.db'}",
             record_calls=True,
             catalog_path=configured.catalog_path,
         )
@@ -114,6 +124,7 @@ async def run_demo(tts: Literal["tone", "espeak"], live: bool = False) -> None:
                 "Great, thanks and goodbye!",
             )
         ]
+        await service.db.create_tables()
         await service.start()
         print("Calling the agent...\n")
         try:
@@ -144,3 +155,83 @@ async def run_demo(tts: Literal["tone", "espeak"], live: bool = False) -> None:
         print(f"\nInterruptions: {call['result']['interruptions']}")
         print(f"Answered in, ms after end of speech detected: {call['result']['response_ms']}")
         print(f"Recording (caller left, agent right): recordings/{caller.call_id}.wav")
+
+
+async def _crm(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """A CRM that is down for the first message, to show that nothing gets lost."""
+    head = (await reader.readuntil(b"\r\n\r\n")).decode().lower()
+    length = int(head.partition("content-length:")[2].partition("\r\n")[0])
+    body = json.loads(await reader.readexactly(length))
+    first = not _seen_by_crm
+    _seen_by_crm.add(body["number"])
+    status = "503 Service Unavailable" if first else "204 No Content"
+    writer.write(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
+    writer.close()
+    print(f"CRM {'was down for' if first else 'received'} {body['name']}: {body['status']}")
+
+
+_seen_by_crm: set[str] = set()
+
+
+async def run_campaign_demo(tts: Literal["tone", "espeak"], live: bool = False) -> None:
+    """A campaign with a simulated phone system. Needs no PostgreSQL, Redis or Asterisk."""
+    configured = Settings()
+    if live and not configured.openai_api_key:
+        raise SystemExit("Set OPENAI_API_KEY in .env or in the environment first.")
+    crm = await asyncio.start_server(_crm, "127.0.0.1", 0)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        settings = configured.model_copy(
+            update={
+                "api_key": "demo",
+                "brain": "openai" if live else "scripted",
+                "tts": "openai" if live else tts,
+                "audiosocket_port": 0,
+                "allowed_prefixes": "60,61,62",
+                "max_concurrent_calls": 5,
+                "database_url": f"sqlite:///{Path(folder) / 'calls.db'}",
+                "retry_busy_minutes": 0.2,
+                "retry_no_answer_minutes": 0.3,
+                "crm_url": f"http://127.0.0.1:{crm.sockets[0].getsockname()[1]}/",
+                "crm_secret": "demo",
+            }
+        )
+        voice = create_tts(settings.model_copy(update={"tts_voice": "echo"}))
+
+        async def speech(text: str) -> bytes:
+            return b"".join([chunk async for chunk in voice.stream(text)])
+
+        phones = SimulatedPhones(speech, listens=2.0 if live else 0.9)
+        settings.ami_port, settings.ami_host = await phones.start(), "127.0.0.1"
+        service = CallService(settings, jobs=LocalJobs(JobRunner.from_settings(settings)))
+        await service.db.create_tables()
+        await service.db.run(_sample_campaign, settings)
+
+        app = create_app(service, on_start=lambda: phones.use(service.audiosocket_port))
+        address = f"http://{settings.api_host}:{settings.api_port}"
+        print(f"Open {address}/#demo and press Start. Ctrl+C to stop.\n")
+        config = uvicorn.Config(
+            app, host=settings.api_host, port=settings.api_port, log_level="warning"
+        )
+        try:
+            await uvicorn.Server(config).serve()
+        finally:
+            await phones.stop()
+            await voice.close()
+            crm.close()
+
+
+def _sample_campaign(session: Session, settings: Settings) -> None:
+    campaign = Campaign(
+        name="Bikes ready for pickup",
+        purpose="Tell {name} that their {bike} is repaired and agree on a day and time of pickup",
+        opening="{name}, your {bike} is ready. When would you like to pick it up?",
+        lines=3,
+        max_attempts=2,
+        opens=time_of_day.min,
+        closes=time_of_day.max,
+        timezone="Europe/Kyiv",
+    )
+    session.add(campaign)
+    session.flush()
+    table = settings.catalog_path.with_name("customers.csv").read_text(encoding="utf-8")
+    campaigns.add_contacts(session, campaign.id, table, settings.allows)

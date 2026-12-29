@@ -10,6 +10,7 @@ Five tasks run side by side so that none can block another:
 """
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections import deque
@@ -25,6 +26,8 @@ from .sentences import SentenceSplitter
 from .tts import TTS
 
 log = logging.getLogger(__name__)
+GOODBYE_MS = 600  # silence after the agent's last words before it hangs up
+LAST_WORDS = 3.0  # seconds to wait for the transcript of an unfinished phrase
 MAX_GAP = 0.1  # seconds without caller audio before we treat it as silence
 
 
@@ -67,19 +70,26 @@ class CallSession:
         self._answer_due: float | None = None
         self._started = self._heard_at = time.monotonic()
         self._phrase_at = 0.0
+        self._ending = False
+        self._all_heard = asyncio.Event()
+        self._all_heard.set()
         self.result = CallResult()
 
-    async def run(self) -> CallResult:
+    async def run(self, limit: float | None = None) -> CallResult:
         tasks = [
             asyncio.create_task(step(), name=step.__name__)
             for step in (self._listen, self._fill, self._think, self._speak, self._play)
         ]
         try:
             # The call is over as soon as either side is gone.
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(tasks, timeout=limit, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 if error := task.exception():
                     log.error("Call task %s failed", task.get_name(), exc_info=error)
+            # "Yes, tomorrow. Bye!" and they are gone: their last words are still on the way.
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(LAST_WORDS):
+                    await self._all_heard.wait()
         finally:
             if self._synthesis:
                 self._synthesis.cancel()
@@ -121,17 +131,22 @@ class CallSession:
         async for event in self._brain.events():
             match event:
                 case SpeechStarted():
+                    self._all_heard.clear()
                     self._phrase_at = self._elapsed()
                     self._interrupt()
                 case SpeechStopped():
                     self._answer_due = time.monotonic()
                 case UserTranscript(text):
-                    self._log("caller", text, self._phrase_at)
+                    self._all_heard.set()
+                    if text:
+                        self._log("caller", text, self._phrase_at)
                 case TextDelta(response_id, text) if response_id not in self._cancelled:
                     self._response_id = response_id
                     self._say(self._splitter.feed(text))
                 case TextDone(response_id) if response_id not in self._cancelled:
                     self._say(self._splitter.flush())
+                case ToolCall(name="end_call"):
+                    self._ending = True
                 case ToolCall(call_id, name, arguments):
                     output = self._run_tool(name, arguments)
                     await self._brain.send_tool_result(call_id, output)
@@ -144,6 +159,7 @@ class CallSession:
         """The caller talks over the agent: drop everything not yet heard."""
         talking = bool(self._playback or self._synthesis or not self._sentences.empty())
         self._answer_due = None
+        self._ending = False  # they still have something to say
         # Deltas of the cancelled response may still be in flight.
         self._cancelled.add(self._response_id)
         self._splitter = SentenceSplitter()
@@ -179,7 +195,12 @@ class CallSession:
     async def _play(self) -> None:
         # Sleeping until an absolute deadline keeps small delays from adding up.
         deadline = time.monotonic()
+        quiet = 0
         while True:
+            busy = self._playback or self._synthesis or not self._sentences.empty()
+            quiet = 0 if busy or not self._ending else quiet + 1
+            if quiet * FRAME_MS >= GOODBYE_MS:
+                return
             frame = bytes(self._playback[:FRAME_BYTES])
             del self._playback[:FRAME_BYTES]
             self._played += len(frame)

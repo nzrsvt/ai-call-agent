@@ -1,14 +1,18 @@
-import re
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Security
+from fastapi.responses import FileResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field, field_validator
 
+from .campaign_api import campaign_routes
+from .campaigns import normalize_number
+from .dispatcher import Dispatcher
 from .service import CallRejected, CallService
 
 
@@ -20,17 +24,21 @@ class CallRequest(BaseModel):
     @field_validator("number")
     @classmethod
     def normalize(cls, value: str) -> str:
-        digits = re.sub(r"[\s()+-]", "", value)
-        if not re.fullmatch(r"[0-9]{3,15}", digits):
+        if (number := normalize_number(value)) is None:
             raise ValueError("expected 3 to 15 digits")
-        return digits
+        return number
 
 
-def create_app(service: CallService) -> FastAPI:
+def create_app(service: CallService, on_start: Callable[[], None] | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        dispatcher = Dispatcher(service)
         await service.start()
+        if on_start:
+            on_start()
+        dispatcher.start()
         yield
+        await dispatcher.stop()
         await service.stop()
 
     header = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -42,6 +50,13 @@ def create_app(service: CallService) -> FastAPI:
 
     app = FastAPI(title="AI call agent", lifespan=lifespan)
     protected = [Depends(authorize)]
+    app.include_router(campaign_routes(service), dependencies=protected)
+
+    @app.get("/", include_in_schema=False)
+    async def panel() -> FileResponse:
+        """Asks for the API key itself, the page alone holds nothing secret."""
+        headers = {"X-Frame-Options": "DENY", "Cache-Control": "no-cache"}
+        return FileResponse(Path(__file__).with_name("panel.html"), headers=headers)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -28,6 +28,7 @@ class Turn:
     heard: str
     reply: str = ""
     search: str = ""  # look this up in the catalog and answer from the result
+    end: bool = False  # hang up after the reply
 
 
 DEMO_SCRIPT = (
@@ -87,7 +88,7 @@ class ScriptedBrain:
                 ToolCall(f"tool-{next(self._ids)}", "search_catalog", arguments)
             )
         else:
-            self._reply = asyncio.create_task(self._stream(turn.reply))
+            self._reply = asyncio.create_task(self._stream(turn.reply, turn.end))
 
     async def send_tool_result(self, call_id: str, output: str) -> None:
         results = json.loads(output).get("results")
@@ -98,12 +99,14 @@ class ScriptedBrain:
             text += "It is in stock." if item["stock"] else "It is not in stock right now."
         self._reply = asyncio.create_task(self._stream(text))
 
-    async def _stream(self, text: str) -> None:
+    async def _stream(self, text: str, end: bool = False) -> None:
         response_id = f"response-{next(self._ids)}"
         for word in text.split(" "):
             await asyncio.sleep(self._token_delay)
             self._events.put_nowait(TextDelta(response_id, word + " "))
         self._events.put_nowait(TextDone(response_id))
+        if end:
+            self._events.put_nowait(ToolCall(f"tool-{next(self._ids)}", "end_call", "{}"))
 
     async def events(self) -> AsyncIterator[BrainEvent]:
         while (event := await self._events.get()) is not None:

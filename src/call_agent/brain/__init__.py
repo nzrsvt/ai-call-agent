@@ -1,14 +1,28 @@
+from typing import Any
+
 from ..catalog import TOOL
 from ..config import Settings
 from .base import Brain
 from .openai_realtime import OpenAIRealtimeBrain
-from .scripted import ScriptedBrain
+from .people import PEOPLE
+from .scripted import DEMO_SCRIPT, ScriptedBrain
+
+END_CALL: dict[str, Any] = {
+    "type": "function",
+    "name": "end_call",
+    "description": "Hang up. Say goodbye first, in the same answer.",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+}
 
 
-def create_brain(settings: Settings) -> Brain:
+def create_brain(settings: Settings, number: str | None = None) -> Brain:
+    """`number` is who is being called. The offline model only uses it to pick a script."""
     if settings.brain == "openai":
-        return OpenAIRealtimeBrain(settings.openai_api_key, settings.realtime_model, [TOOL])
-    return ScriptedBrain()
+        return OpenAIRealtimeBrain(
+            settings.openai_api_key, settings.realtime_model, [TOOL, END_CALL]
+        )
+    person = PEOPLE.get(number or "")
+    return ScriptedBrain(person.turns if person else DEMO_SCRIPT)
 
 
 __all__ = ["Brain", "create_brain"]

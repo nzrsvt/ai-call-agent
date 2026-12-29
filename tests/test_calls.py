@@ -78,7 +78,8 @@ async def test_interruption_cancels_speech_that_is_still_being_generated(setting
                 yield chunk
 
     script = [Turn("one", "Slow answer."), Turn("two", "Fast answer.")]
-    service = CallService(settings, lambda: ScriptedBrain(script), SlowTTS())
+    service = CallService(settings, lambda number: ScriptedBrain(script), SlowTTS())
+    await service.db.create_tables()
     await service.start()
     try:
         async with SimulatedCaller(service.audiosocket_port) as caller:
@@ -118,6 +119,16 @@ async def test_unanswered_call_is_released(service, ami, ended):
     assert service.active_calls == 0
 
 
+@pytest.mark.parametrize(
+    ("cause", "status"),
+    [("BUSY", "busy"), ("NOANSWER", "no_answer"), ("CHANUNAVAIL", "unreachable")],
+)
+async def test_the_reason_of_a_failed_call_may_come_late(service, ami, ended, cause, status):
+    ami.late_cause = cause
+    call = await ended(await service.place_call("1000", "check something", None))
+    assert call["status"] == status
+
+
 async def test_forgotten_call_expires(service, ended):
     service.settings.prepared_ttl = 0.05
     call = await ended(await service.place_call("1000", "check something", None))
@@ -129,7 +140,7 @@ async def test_refused_call_is_released(service, ami):
     with pytest.raises(CallRejected):
         await service.place_call("1000", "check something", None)
     assert service.active_calls == 0
-    assert (await service.store.list(1, 0))[0]["status"] == "failed"
+    assert (await service.store.list(1, 0))[0]["status"] == "not_placed"
 
 
 async def test_call_limit_holds_for_simultaneous_requests(service):
@@ -158,6 +169,7 @@ async def test_recorded_tracks_stay_aligned_when_answering_takes_time(settings):
 
     settings.record_calls = True
     service = CallService(settings, tts=SlowGreeting())
+    await service.db.create_tables()
     await service.start()
     try:
         async with SimulatedCaller(service.audiosocket_port) as caller:
@@ -183,3 +195,39 @@ async def test_recording_has_both_sides(service, settings, ended):
     with wave.open(str(settings.recordings_dir / f"{caller.call_id}.wav")) as recording:
         assert recording.getnchannels() == 2
         assert recording.getnframes() > 8000
+
+
+async def test_the_agent_says_goodbye_and_hangs_up(settings, ended):
+    script = [Turn("Yes, tomorrow.", "See you then. Goodbye!", end=True)]
+    service = CallService(settings, lambda number: ScriptedBrain(script), ToneTTS())
+    await service.db.create_tables()
+    await service.start()
+    try:
+        async with SimulatedCaller(service.audiosocket_port) as caller:
+            await caller.wait_for_agent(talking=True)
+            await caller.wait_for_agent(talking=False)
+            await caller.say(await phrase())
+            await asyncio.wait_for(caller.closed.wait(), 10)
+        async with asyncio.timeout(5):
+            while service.active_calls:
+                await asyncio.sleep(0.02)
+        call = await service.store.get(str(caller.call_id))
+    finally:
+        await service.stop()
+    assert said_by(call, "agent")[-1] == "Goodbye!"
+
+
+async def test_last_words_count_even_if_the_caller_hangs_up_at_once(service, ended):
+    async with SimulatedCaller(service.audiosocket_port) as caller:
+        await caller.wait_for_agent(talking=True)
+        await caller.wait_for_agent(talking=False)
+        await caller.say(await phrase())
+        # gone before the end of the phrase has been detected
+    assert said_by(await ended(caller.call_id), "caller") == ["What are your opening hours?"]
+
+
+async def test_endless_calls_are_cut(service, ended):
+    service.settings.max_call_seconds = 0.5
+    async with SimulatedCaller(service.audiosocket_port) as caller:
+        await asyncio.wait_for(caller.closed.wait(), 5)
+    assert (await ended(caller.call_id))["status"] == "completed"

@@ -33,8 +33,7 @@ def parse_event(data: dict[str, Any]) -> BrainEvent | None:
         case "input_audio_buffer.speech_stopped":
             return SpeechStopped()
         case "conversation.item.input_audio_transcription.completed":
-            text = data.get("transcript", "").strip()
-            return UserTranscript(text) if text else None
+            return UserTranscript(data.get("transcript", "").strip())
         case "response.output_text.delta":
             return TextDelta(data["response_id"], data["delta"])
         case "response.output_text.done":

@@ -7,13 +7,16 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import campaigns
 from .ami import AMIClient, AMIError
 from .audio import write_stereo_wav
 from .audiosocket import SAMPLE_RATE, Kind, encode, read_frame
 from .brain import Brain, create_brain
 from .catalog import Catalog
 from .config import Settings
-from .session import CallSession
+from .db import AsyncDatabase
+from .jobs import Jobs
+from .session import CallResult, CallSession
 from .store import CallStore
 from .tts import TTS, create_tts
 
@@ -28,11 +31,17 @@ Purpose of this call: {purpose}
 - Reply in the language the caller speaks.
 - For prices and stock always use search_catalog. Never guess them.
 - If you do not know something, say so and offer to have a colleague call back.
-- If asked, confirm that you are an AI assistant."""
+- If asked, confirm that you are an AI assistant.
+- If they do not want to be called any more, apologise and promise it.
+- When everything is said, or on a voicemail, say a short goodbye and use end_call."""
 
 
 class CallRejected(Exception):
     """The call was not placed. The message is safe to show to the API client."""
+
+
+class Unavailable(CallRejected):
+    """The fault is on our side, so other calls would fail as well."""
 
 
 @dataclass
@@ -46,25 +55,28 @@ class CallService:
     def __init__(
         self,
         settings: Settings,
-        make_brain: Callable[[], Brain] | None = None,
+        make_brain: Callable[[str | None], Brain] | None = None,
         tts: TTS | None = None,
+        jobs: Jobs | None = None,
     ) -> None:
         self.settings = settings
         self.catalog = Catalog.load(settings.catalog_path)
-        self.store = CallStore(settings.database_path)
-        self._make_brain = make_brain or (lambda: create_brain(settings))
+        self.db = AsyncDatabase(settings.database_url)
+        self.store = CallStore(self.db, settings.retries)
+        self.jobs = jobs
+        self._make_brain = make_brain or (lambda number: create_brain(settings, number))
         self._tts = tts or create_tts(settings)
         self._ami = AMIClient(
             settings.ami_host,
             settings.ami_port,
             settings.ami_username,
             settings.ami_secret,
-            on_failure=lambda call_id, reason: self._discard(call_id, "no_answer"),
+            on_failure=self._discard,
         )
         # Keyed by call id, so parallel calls can never pick up each other's context.
         self._prepared: dict[str, PreparedCall] = {}
         self._live: dict[str, asyncio.StreamWriter] = {}
-        self._reserved = 0
+        self._reserved: set[str] = set()
         self._expiry: dict[str, asyncio.Task[None]] = {}
         self._greetings: dict[str, bytes] = {}
         self._server: asyncio.Server | None = None
@@ -77,10 +89,14 @@ class CallService:
 
     @property
     def active_calls(self) -> int:
-        return len(self._live) + len(self._prepared) + self._reserved
+        return len(self._live) + len(self._prepared) + len(self._reserved)
+
+    @property
+    def call_ids(self) -> list[str]:
+        """Every call this process is responsible for."""
+        return [*self._live, *self._prepared, *self._reserved]
 
     async def start(self) -> None:
-        await self.store.open()
         self._server = await asyncio.start_server(
             self._handle_connection, self.settings.audiosocket_host, self.settings.audiosocket_port
         )
@@ -97,40 +113,56 @@ class CallService:
             await asyncio.wait(self._handlers, timeout=5)
         await self._ami.close()
         await self._tts.close()
-        await self.store.close()
+        if self.jobs:
+            await self.jobs.close()
+        await self.db.close()
 
     # Outbound
 
     async def place_call(self, number: str, purpose: str, greeting: str | None) -> str:
-        if not number.startswith(self.settings.prefixes or ("\0",)):
+        if not self.settings.allows(number):
             raise CallRejected("This number is not covered by ALLOWED_PREFIXES")
         if self.active_calls >= self.settings.max_concurrent_calls:
             raise CallRejected("Too many calls in progress")
         call_id = str(uuid.uuid4())
-        self._reserved += 1  # hold the slot while awaiting below
+        self.reserve(call_id)  # hold the slot while awaiting below
         try:
+            if await self.db.run(campaigns.is_blocked, number):
+                raise CallRejected("This number is on the do-not-call list")
             await self.store.create(call_id, "outbound", number, purpose, "preparing")
-            # Do the slow work before the phone rings, so the agent talks at once.
-            greeting = greeting or (
-                f"Hello! This is Olivia, the AI assistant of {self.catalog.company}."
-            )
-            try:
-                self._prepared[call_id] = await self._prepare(purpose, greeting)
-            except Exception as error:
-                log.exception("Could not prepare call %s", call_id)
-                await self.store.finish(call_id, "failed")
-                raise CallRejected("The call agent is unavailable") from error
+            await self.dial(call_id, number, purpose, greeting or f"Hello! {self.introduction}")
         finally:
-            self._reserved -= 1
+            self._reserved.discard(call_id)
+        return call_id
+
+    @property
+    def introduction(self) -> str:
+        return f"This is Olivia, the AI assistant of {self.catalog.company}."
+
+    def reserve(self, call_id: str) -> None:
+        self._reserved.add(call_id)
+
+    async def dial(self, call_id: str, number: str, purpose: str, greeting: str) -> None:
+        """Places a call that is already stored and reserved."""
+        # Do the slow work before the phone rings, so the agent talks at once.
+        try:
+            prepared = await self._prepare(purpose, greeting, number)
+        except Exception as error:
+            log.exception("Could not prepare call %s", call_id)
+            self._reserved.discard(call_id)
+            await self.store.finish(call_id, "not_placed")
+            raise Unavailable("The call agent is unavailable") from error
+        self._reserved.discard(call_id)
+        self._prepared[call_id] = prepared
         self._expiry[call_id] = asyncio.create_task(self._expire(call_id))
+        # Stored first: from here on the phone may ring, whatever happens to this process.
         await self.store.set_status(call_id, "dialing")
         try:
             await self._ami.originate(call_id, self.settings.dial_template.format(number=number))
         except AMIError as error:
             log.error("Originate failed: %s", error)
-            await self._discard(call_id, "failed")
-            raise CallRejected("The phone system did not accept the call") from error
-        return call_id
+            await self._discard(call_id, "not_placed" if error.refused else "failed")
+            raise Unavailable("The phone system did not accept the call") from error
 
     def hang_up(self, call_id: str) -> bool:
         writer = self._live.get(call_id)
@@ -149,7 +181,19 @@ class CallService:
     async def _discard(self, call_id: str, status: str) -> None:
         if prepared := self._take_prepared(call_id):
             await prepared.brain.close()
-            await self.store.finish(call_id, status)
+            await self._finish(call_id, status)
+
+    async def _finish(self, call_id: str, status: str, result: CallResult | None = None) -> None:
+        if await self.store.finish(call_id, status, result):
+            await self.add_job("analyse", call_id)
+
+    async def add_job(self, job: str, key: str) -> None:
+        if self.jobs is None:
+            return
+        try:
+            await self.jobs.add(job, key)
+        except Exception:  # the job is in the database, so it will be handed out again
+            log.warning("Could not queue %s %s", job, key, exc_info=True)
 
     def _take_prepared(self, call_id: str) -> PreparedCall | None:
         if expiry := self._expiry.pop(call_id, None):
@@ -158,8 +202,10 @@ class CallService:
 
     # Both directions
 
-    async def _prepare(self, purpose: str, greeting: str) -> PreparedCall:
-        brain = self._make_brain()
+    async def _prepare(
+        self, purpose: str, greeting: str, number: str | None = None
+    ) -> PreparedCall:
+        brain = self._make_brain(number)
         instructions = INSTRUCTIONS.format(
             company=self.catalog.company, about=self.catalog.about, purpose=purpose
         )
@@ -237,7 +283,7 @@ class CallService:
                 prepared.greeting_audio,
                 record=self.settings.record_calls,
             )
-            result = await session.run()
+            result = await session.run(self.settings.max_call_seconds)
             if self.settings.record_calls:
                 path = self.settings.recordings_dir / f"{call_id}.wav"
                 await asyncio.to_thread(
@@ -251,8 +297,10 @@ class CallService:
         finally:
             if prepared:
                 await prepared.brain.close()
-            await self.store.finish(call_id, status, result)
-            del self._live[call_id]
+            try:
+                await self._finish(call_id, status, result)
+            finally:
+                del self._live[call_id]
 
     async def _is_replay(self, call_id: str) -> bool:
         return call_id not in self._prepared and await self.store.get(call_id) is not None
