@@ -28,11 +28,16 @@ result:
 - person: they want to talk to a human, complain, or need something the agent could not do
 - voicemail: an answering machine picked up, not a person
 - unclear: anything else, including when you are not sure
-quote: the caller's exact words that show the result, copied from one line, at most 12 words
+quote: the caller's exact words that show the result, copied from one line, 3 to 12 words,
+or the whole line if it is shorter
 date, time: the day and time that were agreed, or when to call back. Work out words such as
 "tomorrow" from the time of the call. Null if not said. Never guess a time.
-do_not_call: true only if they asked not to be called any more. Then quote that request.
-summary: one short sentence in English for a colleague"""
+do_not_call: true only if they asked never to be called again, not just "not today".
+Then quote that request.
+summary: one short sentence in English for a colleague
+
+If they change their mind, the last decision counts. If they agree but also complain or ask for
+something else, the result is person, so that a colleague sees it. Sarcasm is not agreement."""
 
 _SCHEMA = {
     "type": "object",

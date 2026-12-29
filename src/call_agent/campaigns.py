@@ -417,10 +417,13 @@ def apply_outcome(session: Session, call_id: str, outcome: Outcome, retries: Ret
         return True  # nothing to report yet, or reported just now
     elif outcome.result == Result.CALLBACK and outcome.when:
         campaign = _campaign(session, contact.campaign_id)
-        if contact.attempts < campaign.max_attempts:
+        if contact.attempts >= campaign.max_attempts:
+            _review(contact, "Asked for another call, but all attempts are used up")
+        elif not is_open(campaign, outcome.when):
+            _review(contact, "Asked for a call outside the hours of the campaign")
+        else:
             contact.status, contact.due_at = ContactStatus.WAITING, outcome.when
             return True
-        _review(contact, "Asked for another call, but all attempts are used up")
     elif outcome.result in (Result.CONFIRMED, Result.DECLINED):
         contact.status = ContactStatus.DONE
     else:

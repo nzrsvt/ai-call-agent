@@ -38,7 +38,9 @@ _NO_MORE_CALLS = re.compile(
     r"\b(stop calling|(do not|don'?t|never) (ever )?(call|phone|ring) (me|us|this number|here)?"
     r" ?(again|any ?more|ever)|(take|remove) (me|us|my number|this number) (off|from)"
     r"|не (дзвоніть|телефонуйте)( мені| сюди| нам)? більше"
-    r"|більше( мені| сюди| нам)? не (дзвоніть|телефонуйте)|видаліть мій номер)",
+    r"|більше( мені| сюди| нам)? не (дзвоніть|телефонуйте)|видаліть мій номер)"
+    # "Don't call me again until Friday" is a request to call on Friday.
+    r"(?!\s+(until|till|before|today|tonight|tomorrow|this|сьогодні|завтра|зараз|до|цього)\b)",
     re.IGNORECASE,
 )
 
@@ -50,7 +52,9 @@ def said_by_caller(transcript: list[dict[str, Any]]) -> list[str]:
 def verified(outcome: Outcome, transcript: list[dict[str, Any]], now: datetime) -> Outcome:
     """A model can imagine things. Whatever changes what we do next is checked here."""
     heard = said_by_caller(transcript)
-    if refusal := next((text for text in heard if _NO_MORE_CALLS.search(text)), None):
+    if refusal := next(
+        (text for text in heard if _NO_MORE_CALLS.search(text.replace("’", "'"))), None
+    ):
         # Too important to depend on a model.
         outcome = Outcome(
             Result.DECLINED, "Asked not to be called again", refusal, do_not_call=True
@@ -73,7 +77,11 @@ def verified(outcome: Outcome, transcript: list[dict[str, Any]], now: datetime) 
 
 def _was_said(quote: str, heard: list[str]) -> bool:
     words = _words(quote)
-    return bool(words) and any(f" {words} " in f" {_words(text)} " for text in heard)
+    if len(words.split()) < 3:
+        # "Yes" proves nothing if it was "I can't say yes": short quotes must be whole phrases.
+        phrases = [part for text in heard for part in (text, *re.split(r"[.,;:!?…]", text))]
+        return bool(words) and words in map(_words, phrases)
+    return any(f" {words} " in f" {_words(text)} " for text in heard)
 
 
 def _words(text: str) -> str:

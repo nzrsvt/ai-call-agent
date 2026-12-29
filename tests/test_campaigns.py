@@ -217,6 +217,21 @@ def test_calling_back_at_the_agreed_time(db, make):
     assert claim(db, when + timedelta(minutes=1))
 
 
+def test_a_callback_outside_the_hours_is_for_a_person(db, make):
+    when = now() + timedelta(hours=5)
+    hours = {"opens": time(0), "closes": time(23, 59, 59), "timezone": "UTC"}
+    closed = {**hours, "opens": (when + timedelta(minutes=1)).time()}
+    if closed["opens"] < when.time():  # just before midnight
+        closed = {**hours, "closes": time(1)}
+    make("1001", **hours)
+    call = claim(db)
+    db.run(lambda s: s.execute(update(Campaign).values(**closed)))
+    finish(db, call)
+    db.run(campaigns.apply_outcome, call.call_id, outcome(Result.CALLBACK, when=when), RETRIES)
+    assert contact(db).status == "review"
+    assert "outside the hours" in contact(db).note
+
+
 def test_no_more_callbacks_than_attempts(db, make):
     result = outcome(Result.CALLBACK, when=now() + timedelta(hours=5))
     assert analysed(db, make, result, max_attempts=1).status == "review"
