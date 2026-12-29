@@ -50,16 +50,16 @@ Open http://127.0.0.1:8000/#demo and press Start. The agent calls 18 simulated c
 ```mermaid
 flowchart TB
     Phone <-->|SIP / RTP| Asterisk
-    Panel[Panel or API client] --> Agent
     Asterisk <-->|AMI, AudioSocket| Agent[Agent: API, dispatcher, calls]
+    Panel[Panel or API client] --> Agent
+    Agent -->|jobs| Redis[(Redis)]
+    Agent <-->|queue, transcripts| DB[(PostgreSQL)]
     Agent <-->|audio, tool calls| Realtime[OpenAI Realtime]
     Agent -->|sentences| TTS[Text to speech]
-    Agent <-->|queue, transcripts| DB[(PostgreSQL)]
-    Agent -->|jobs| Redis[(Redis)]
     Redis --> Worker[Celery worker]
-    Worker <-->|results| DB
-    Worker -->|transcript| Analysis[OpenAI, fixed schema]
     Worker -->|signed webhook| CRM
+    Worker -->|transcript| Analysis[OpenAI, fixed schema]
+    Worker <-->|results| DB
 ```
 
 ### On a call
