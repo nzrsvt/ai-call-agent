@@ -8,7 +8,7 @@ A phone assistant that answers calls, places them, and works through whole call 
 
 Asterisk handles the phone line, OpenAI Realtime listens and decides what to say, and a separate text-to-speech engine provides the voice. PostgreSQL holds the call queue, and Celery with Redis reads the transcripts and delivers webhooks.
 
-https://github.com/user-attachments/assets/59768a0b-1d56-4768-b0f7-4afb08f6aa5d
+https://github.com/user-attachments/assets/844dcce6-b42c-4242-b0db-e684b9ccb81a
 
 **Turn the sound on**, the player starts muted. The call in it is an unedited recording with the real OpenAI model, and the caller is simulated. The rest of the campaign uses scripted test people.
 
